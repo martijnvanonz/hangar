@@ -45,7 +45,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let delay = Double(ProcessInfo.processInfo.environment["HANGAR_SNAPSHOT_DELAY"] ?? "3") ?? 3
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
                 Snapshot.capture(to: out)
-                NSApp.terminate(nil)
+                exit(0)
             }
         }
     }
@@ -54,8 +54,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// Renders the main window into a PNG (for checks without screen recording permission).
 enum Snapshot {
     @MainActor static func capture(to path: String) {
-        guard let w = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 500 }),
-              let view = w.contentView?.superview ?? w.contentView,
+        guard let main = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 500 && $0.sheetParent == nil }) else { return }
+        let w = main.attachedSheet ?? main
+        guard let view = w.contentView?.superview ?? w.contentView,
               let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
         view.cacheDisplay(in: view.bounds, to: rep)
         try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: path))

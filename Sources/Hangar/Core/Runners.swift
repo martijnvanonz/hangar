@@ -171,18 +171,60 @@ enum RunnerInstaller {
         guard tar.ok else { throw HangarError("Could not unpack the runner: \(tar.lastLines)") }
 
         step("Registering with GitHub")
+        try await configure(dir: dir, name: name, config: config, token: token)
+
+        step("Starting")
+        try await start(name: name, config: config)
+    }
+
+    /// Registers the runner in dir with GitHub under name.
+    static func configure(dir: String, name: String, config: HangarConfig, token: String) async throws {
         let reg = try await GitHubAPI(token: token).registrationToken(config.org)
         var args = ["--unattended", "--url", "https://github.com/\(config.org)", "--token", reg,
                     "--name", name, "--runnergroup", config.runnerGroupName, "--work", "_work", "--replace"]
         if !config.labels.isEmpty { args += ["--labels", config.labels.joined(separator: ",")] }
         let cfg = await Shell.run("/bin/bash", [dir + "/config.sh"] + args, cwd: dir)
         guard cfg.ok else { throw HangarError("Runner registration failed: \(cfg.lastLines)") }
+    }
 
-        step("Starting")
+    static func start(name: String, config: HangarConfig) async throws {
+        let dir = Paths.runners + "/" + name
         try writeEnvironment(dir: dir, config: config)
         try writeAgent(name: name, config: config)
-        let r = await Launchd.load(label)
+        let r = await Launchd.load("com.hangar.runner." + name)
         guard r.ok else { throw HangarError("launchd could not start \(name): \(r.lastLines)") }
+    }
+
+    /// Removes the GitHub registration of the runner in dir. Falls back to the API and then deletes the local
+    /// registration files, so config.sh accepts a new registration.
+    static func unregister(dir: String, config: HangarConfig, token: String, githubID: Int?) async {
+        let api = GitHubAPI(token: token)
+        var removed = false
+        if let rm = try? await api.removeToken(config.org), Paths.exists(dir + "/config.sh") {
+            removed = await Shell.run("/bin/bash", [dir + "/config.sh", "remove", "--token", rm], cwd: dir).ok
+        }
+        if !removed {
+            if let id = githubID { try? await api.deleteRunner(config.org, id: id) }
+            for f in [".runner", ".credentials", ".credentials_rsaparams"] { try? FileManager.default.removeItem(atPath: dir + "/" + f) }
+        }
+    }
+
+    /// Gives a runner a new name and keeps its folder (work folder, log, history).
+    static func rename(from old: String, to new: String, config: HangarConfig, token: String, githubID: Int?, step: @escaping (String) -> Void) async throws {
+        let oldDir = Paths.runners + "/" + old
+        let newDir = Paths.runners + "/" + new
+        step("Stopping")
+        await Launchd.remove("com.hangar.runner." + old)
+        step("Removing the old name from GitHub")
+        await unregister(dir: oldDir, config: config, token: token, githubID: githubID)
+        step("Renaming the folder")
+        let fm = FileManager.default
+        if fm.fileExists(atPath: newDir) { try fm.removeItem(atPath: newDir) }
+        try fm.moveItem(atPath: oldDir, toPath: newDir)
+        step("Registering as \(new)")
+        try await configure(dir: newDir, name: new, config: config, token: token)
+        step("Starting")
+        try await start(name: new, config: config)
     }
 
     /// Stops the runner, removes it from GitHub and deletes its folder.

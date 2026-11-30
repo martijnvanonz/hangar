@@ -269,6 +269,9 @@ struct BayCard: View {
             if let repo = slot.repo {
                 Text(repo.split(separator: "/").last.map(String.init) ?? repo).font(HG.mono(11)).foregroundStyle(HG.dim).lineLimit(1)
             }
+            if let wait = slot.installStep, !slot.installing {
+                Text(wait).font(HG.mono(10.5)).foregroundStyle(HG.blue).lineLimit(1)
+            }
             Spacer(minLength: 0)
             if let start = slot.jobStarted {
                 TimelineView(.periodic(from: .now, by: 1)) { ctx in

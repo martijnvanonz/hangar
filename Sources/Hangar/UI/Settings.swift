@@ -68,6 +68,9 @@ struct SettingsView: View {
     @State private var keepAwake = true
     @State private var lidAwake = true
     @State private var displayOn = false
+    @State private var newName = ""
+    @State private var renameMessage: String?
+    @State private var confirmRename = false
     @State private var powerMessage: String?
     @State private var applyingPower = false
     let hw = HardwareProbe.info()
@@ -98,6 +101,33 @@ struct SettingsView: View {
                             Text("Hangar adds or removes bays at the end of the list. A bay that runs a job is removed after GitHub releases it.")
                                 .font(HG.ui(11.5)).foregroundStyle(HG.faint)
                         }
+                    }
+                    Panel(padding: 18) {
+                        VStack(alignment: .leading, spacing: 12) {
+                            Stencil("Mac name", color: HG.text)
+                            HStack(alignment: .bottom, spacing: 10) {
+                                HGField(title: "Name", text: $newName, placeholder: app.config.machineName)
+                                Button("Rename") { confirmRename = true }
+                                    .buttonStyle(GhostButtonStyle())
+                                    .disabled(HardwareProbe.sanitize(newName).isEmpty || HardwareProbe.sanitize(newName) == app.config.machineName || app.operation != nil || app.slots.isEmpty)
+                                    .padding(.bottom, 6)
+                            }
+                            let safe = HardwareProbe.sanitize(newName)
+                            if !safe.isEmpty && safe != app.config.machineName, let first = app.slots.first {
+                                Text("\(first.name) → \(safe)-\(first.index)" + (app.slots.count > 1 ? "  (and \(app.slots.count - 1) more)" : ""))
+                                    .font(HG.mono(11)).foregroundStyle(HG.amber)
+                            }
+                            Text("Hangar renames one bay at a time. It waits until the bay is idle, so the other bays keep taking jobs. Work folders stay. Docker volumes named after a bay start empty.")
+                                .font(HG.ui(11.5)).foregroundStyle(HG.faint).fixedSize(horizontal: false, vertical: true)
+                            if let t = renameMessage { Text(t).font(HG.ui(11.5)).foregroundStyle(t.hasPrefix("Renamed") ? HG.green : HG.red) }
+                        }
+                    }
+                    .confirmationDialog("Rename \(app.slots.count) bays to \(HardwareProbe.sanitize(newName))-…?", isPresented: $confirmRename) {
+                        Button("Rename") {
+                            Task { renameMessage = await app.renameMac(to: newName) ?? "Renamed. GitHub shows the new names now." }
+                        }
+                    } message: {
+                        Text("Each bay is off for about 10 seconds while it gets its new name.")
                     }
                     if app.config.dockerMode == .colima {
                         Panel(padding: 18) {
@@ -210,6 +240,7 @@ struct SettingsView: View {
         .background(HG.bg)
         .onAppear {
             bays = app.slots.count
+            newName = app.config.machineName
             cpu = app.config.dockerCPU
             mem = app.config.dockerMemoryGB
             disk = app.config.dockerDiskGB

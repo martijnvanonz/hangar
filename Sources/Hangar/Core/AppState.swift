@@ -183,6 +183,50 @@ final class AppState {
         await refreshGitHub()
     }
 
+    /// Renames all bays one at a time: waits until a bay is idle, then re-registers it under the new name.
+    /// Returns an error text, or nil.
+    func renameMac(to raw: String) async -> String? {
+        let new = HardwareProbe.sanitize(raw)
+        guard let token else { return "No GitHub token. Add one in Settings." }
+        guard !new.isEmpty else { return "Use letters and numbers for the name." }
+        guard new != config.machineName else { return "This is already the name." }
+        let wanted = Set(slots.map { "\(new)-\($0.index)" })
+        if let others = try? await GitHubAPI(token: token).runners(config.org),
+           let clash = others.first(where: { wanted.contains($0.name) }) {
+            return "A runner named \(clash.name) already exists on GitHub. Choose another name."
+        }
+        lastError = nil
+        operation = "Renaming bays"
+        defer { operation = nil }
+        for (i, slot) in slots.enumerated() {
+            while slot.state == .busy {
+                slot.installStep = "Waits for its job to end"
+                try? await Task.sleep(for: .seconds(5))
+                await refreshLocal()
+            }
+            await refreshGitHub()
+            if slot.ghBusy { slot.installStep = nil; return "\(slot.name) got a new job. Click Rename again later; renamed bays keep their new name." }
+            slot.installing = true
+            let newName = "\(new)-\(slot.index)"
+            do {
+                try await RunnerInstaller.rename(from: slot.name, to: newName, config: config, token: token, githubID: slot.ghID) { slot.installStep = $0 }
+            } catch {
+                slot.installing = false
+                lastError = "Rename of \(slot.name) failed: \(error.localizedDescription)"
+                rebuildSlots()
+                return lastError
+            }
+            config.slots[i] = newName
+            config.save()
+        }
+        config.machineName = new
+        config.save()
+        rebuildSlots()
+        await refreshLocal()
+        await refreshGitHub()
+        return nil
+    }
+
     /// Writes .env/.path and agents again (after a change of Docker mode or cache setting) and restarts idle bays.
     func reapplyEnvironment() async {
         for s in slots {
