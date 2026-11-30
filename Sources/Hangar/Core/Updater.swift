@@ -58,6 +58,18 @@ final class Updater {
         }
     }
 
+    /// macOS refuses to quit while a sheet (such as Settings) is open, and the swap script then waits forever.
+    /// Close the sheets, ask to quit, and end the process after 3 seconds if the quit did not happen.
+    /// That is safe: the bays and Docker are separate launchd processes.
+    static func quitForUpdate() {
+        for w in NSApp.windows {
+            for sheet in w.sheets { w.endSheet(sheet) }
+            w.attachedSheet.map { w.endSheet($0) }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { exit(0) }
+        NSApp.terminate(nil)
+    }
+
     func install() async {
         guard let asset, available else { return }
         installing = true
@@ -94,7 +106,7 @@ final class Updater {
             p.executableURL = URL(fileURLWithPath: "/bin/sh")
             p.arguments = ["-c", script]
             try p.run()
-            NSApp.terminate(nil)
+            Self.quitForUpdate()
         } catch {
             self.error = error.localizedDescription
             installing = false

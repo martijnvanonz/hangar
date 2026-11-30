@@ -42,6 +42,7 @@ struct DashboardView: View {
         }
         .sheet(item: $selected) { BayDetailView(slot: $0).environment(app).preferredColorScheme(.dark) }
         .sheet(isPresented: $showSettings) { SettingsView().environment(app).preferredColorScheme(.dark) }
+        .onAppear { if ProcessInfo.processInfo.environment["HANGAR_OPEN_SETTINGS"] == "1" { showSettings = true } }
     }
 }
 

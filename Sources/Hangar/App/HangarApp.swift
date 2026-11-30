@@ -32,6 +32,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
             for w in NSApp.windows { w.isMovableByWindowBackground = true }
         }
+        if ProcessInfo.processInfo.environment["HANGAR_UPDATE_NOW"] == "1" {
+            Task { @MainActor in
+                let u = AppState.shared.updater
+                await u.check()
+                print("HANGAR_UPDATE check current=\(u.current) latest=\(u.latest ?? "nil") available=\(u.available) error=\(u.error ?? "nil")")
+                await u.install()
+                print("HANGAR_UPDATE install returned installing=\(u.installing) error=\(u.error ?? "nil")")
+            }
+        }
         if let out = ProcessInfo.processInfo.environment["HANGAR_SNAPSHOT"] {
             let delay = Double(ProcessInfo.processInfo.environment["HANGAR_SNAPSHOT_DELAY"] ?? "3") ?? 3
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
