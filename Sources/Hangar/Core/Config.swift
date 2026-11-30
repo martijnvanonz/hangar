@@ -18,6 +18,7 @@ struct HangarConfig: Codable, Equatable {
     var keepAwake: Bool = true
     var lidAwake: Bool = true
     var previousACSleep: Int = 1
+    var autoCapacity: Bool = true
 
     init() {}
 
@@ -40,6 +41,7 @@ struct HangarConfig: Codable, Equatable {
         keepAwake = try c.decodeIfPresent(Bool.self, forKey: .keepAwake) ?? d.keepAwake
         lidAwake = try c.decodeIfPresent(Bool.self, forKey: .lidAwake) ?? d.lidAwake
         previousACSleep = try c.decodeIfPresent(Int.self, forKey: .previousACSleep) ?? d.previousACSleep
+        autoCapacity = try c.decodeIfPresent(Bool.self, forKey: .autoCapacity) ?? d.autoCapacity
     }
 
     /// Custom labels. GitHub adds self-hosted, macOS and ARM64 itself.

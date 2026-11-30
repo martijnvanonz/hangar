@@ -158,6 +158,10 @@ struct SettingsView: View {
                                 .toggleStyle(.switch).tint(HG.amber).font(HG.ui(12.5)).foregroundStyle(HG.text)
                                 .onChange(of: loginItem) { app.launchAtLogin = loginItem }
                             Text("The bays start at login without the app. This only opens the dashboard.").font(HG.ui(11.5)).foregroundStyle(HG.faint)
+                            Toggle("Adjust the number of bays automatically", isOn: Binding(get: { app.config.autoCapacity }, set: { app.config.autoCapacity = $0; app.config.save() }))
+                                .toggleStyle(.switch).tint(HG.amber).font(HG.ui(12.5)).foregroundStyle(HG.text)
+                            Text("Hangar learns from 5 hours of full load. It adds or removes at most one bay per day, never above the safe maximum, and never stops a bay that runs a job.")
+                                .font(HG.ui(11.5)).foregroundStyle(HG.faint).fixedSize(horizontal: false, vertical: true)
                             Toggle("Share the tool cache between bays", isOn: Binding(get: { app.config.sharedToolCache }, set: { app.config.sharedToolCache = $0; app.config.save(); Task { await app.reapplyEnvironment() } }))
                                 .toggleStyle(.switch).tint(HG.amber).font(HG.ui(12.5)).foregroundStyle(HG.text)
                         }

@@ -27,6 +27,7 @@ struct DashboardView: View {
                 .scrollIndicators(.never)
                 ScrollView {
                     VStack(spacing: 14) {
+                        CapacityPanel()
                         DockerPanel()
                         CachePanel()
                         GitHubPanel()
@@ -402,6 +403,70 @@ struct DockerUsageBar: View {
     }
 }
 
+struct CapacityPanel: View {
+    @Environment(AppState.self) private var app
+    var body: some View {
+        let cap = app.capacity
+        Panel {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Image(systemName: "gauge.with.dots.needle.67percent").foregroundStyle(HG.amber)
+                    Stencil("Capacity", color: HG.text)
+                    Spacer()
+                    Chip(text: app.config.autoCapacity ? "AUTO" : "MANUAL", color: app.config.autoCapacity ? HG.amber : HG.faint)
+                }
+                if let v = cap.verdict {
+                    let color: Color = switch v.kind { case .add: HG.green; case .remove: HG.red; case .hold: HG.text; case .learning: HG.blue }
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(v.headline).font(HG.ui(15, .semibold)).foregroundStyle(color)
+                        Text(v.detail).font(HG.ui(11.5)).foregroundStyle(HG.dim).fixedSize(horizontal: false, vertical: true)
+                    }
+                    if v.kind == .learning {
+                        GeometryReader { g in
+                            ZStack(alignment: .leading) {
+                                Capsule().fill(Color.white.opacity(0.07))
+                                Capsule().fill(HG.blue).frame(width: max(4, g.size.width * min(1, v.fullLoadHours / v.neededHours)))
+                            }
+                        }
+                        .frame(height: 4)
+                    }
+                    Sparkline(values: cap.hourlyCPU, color: HG.amber).frame(height: 34).opacity(0.85)
+                    HStack {
+                        Stencil("CPU · 7 days", color: HG.faint, size: 8)
+                        Spacer()
+                        Stencil("now", color: HG.faint, size: 8)
+                    }
+                    VStack(spacing: 6) {
+                        KV(key: "Full load", value: String(format: "%.1f h", v.fullLoadHours))
+                        KV(key: "CPU at full load (p95)", value: v.p95CPU.map { "\(Int(($0 * 100).rounded()))%" } ?? "–")
+                        KV(key: "Memory at full load (p95)", value: v.p95Mem.map { "\(Int(($0 * 100).rounded()))%" } ?? "–")
+                        KV(key: "Memory pressure", value: "\(Int((v.pressureShare * 100).rounded()))% of time")
+                        KV(key: "Safe maximum", value: "\(v.maxBays) bays")
+                    }
+                    if app.config.autoCapacity {
+                        if cap.waitingForIdle {
+                            Text("Waits until the last bay is idle, then removes it.").font(HG.ui(11)).foregroundStyle(HG.amber)
+                        } else if let end = cap.cooldownEnds, v.kind == .add || v.kind == .remove {
+                            Text("Next change possible \(Fmt.ago(end)).").font(HG.ui(11)).foregroundStyle(HG.faint)
+                        }
+                    }
+                } else {
+                    Text("Hangar measures every minute and learns how many bays this Mac can carry.").font(HG.ui(12)).foregroundStyle(HG.dim)
+                }
+                if let d = cap.decisions.last {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: d.to > d.from ? "plus.circle.fill" : "minus.circle.fill").foregroundStyle(d.to > d.from ? HG.green : HG.red)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("\(d.from) → \(d.to) bays · \(Fmt.ago(Date(timeIntervalSince1970: d.t)))").font(HG.mono(11, .semibold)).foregroundStyle(HG.text)
+                            Text(d.reason).font(HG.ui(10.5)).foregroundStyle(HG.faint).lineLimit(3)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 struct KV: View {
     let key: String
     let value: String
@@ -427,9 +492,9 @@ struct CachePanel: View {
                     Spacer()
                     Text(Fmt.bytes(c.total)).font(HG.mono(12, .semibold)).foregroundStyle(HG.text)
                     Button { Task { await c.refresh(slots: app.config.slots) } } label: {
-                        Image(systemName: "arrow.clockwise").rotationEffect(.degrees(c.refreshing ? 360 : 0))
-                            .animation(c.refreshing ? .linear(duration: 1).repeatForever(autoreverses: false) : .default, value: c.refreshing)
+                        if c.refreshing { ProgressView().controlSize(.mini) } else { Image(systemName: "arrow.clockwise") }
                     }
+                    .disabled(c.refreshing)
                     .buttonStyle(IconButtonStyle())
                     .help("Measure again")
                 }

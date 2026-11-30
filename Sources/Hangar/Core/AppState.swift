@@ -12,6 +12,7 @@ final class AppState {
     let docker = DockerController()
     let caches = CacheController()
     let updater = Updater()
+    let capacity = CapacityController()
     var operation: String?
     var lastError: String?
     var githubError: String?
@@ -33,6 +34,7 @@ final class AppState {
         updater.startLoop()
         if demo { DemoData.apply(self); return }
         if config.setupComplete { token = TokenStore.read() }
+        capacity.load()
         Task { power = await PowerManager.status() }
         rebuildSlots()
         Task { await loop() }
@@ -56,6 +58,7 @@ final class AppState {
                 if tick % 3 == 1 { await docker.refresh(config: config) }
                 if tick % 60 == 2 { await caches.refresh(slots: config.slots) }
                 if tick % 12 == 0 { power = await PowerManager.status() }
+                if tick % 12 == 6 { await capacity.tick(self) }
             }
             tick += 1
             try? await Task.sleep(for: .seconds(5))

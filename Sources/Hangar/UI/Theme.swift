@@ -79,24 +79,28 @@ struct Panel<Content: View>: View {
     }
 }
 
+/// The pulse comes from a clock, not from a repeatForever animation: such an animation also animates
+/// the layout around it (content that flies in again and again in the menu bar window).
 struct PulseDot: View {
     let color: Color
     var pulsing = false
     var size: CGFloat = 7
-    @State private var on = false
     var body: some View {
         ZStack {
             if pulsing {
-                Circle().fill(color.opacity(0.4))
-                    .frame(width: size * 2.6, height: size * 2.6)
-                    .scaleEffect(on ? 1 : 0.35)
-                    .opacity(on ? 0 : 0.9)
+                TimelineView(.animation(minimumInterval: 1 / 30)) { ctx in
+                    let phase = ctx.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 1.5) / 1.5
+                    let eased = 1 - pow(1 - phase, 2)
+                    Circle().fill(color.opacity(0.4))
+                        .frame(width: size * 2.6, height: size * 2.6)
+                        .scaleEffect(0.35 + 0.65 * eased)
+                        .opacity(0.9 * (1 - eased))
+                }
             }
             Circle().fill(color).frame(width: size, height: size)
                 .shadow(color: color.opacity(pulsing ? 0.9 : 0), radius: 4)
         }
         .frame(width: size * 2.6, height: size * 2.6)
-        .onAppear { if pulsing { withAnimation(.easeOut(duration: 1.5).repeatForever(autoreverses: false)) { on = true } } }
     }
 }
 

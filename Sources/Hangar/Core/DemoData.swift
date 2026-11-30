@@ -60,5 +60,16 @@ enum DemoData {
             CacheItem(kind: c.0, title: c.1, detail: c.2, icon: c.3, bytes: [9_800_000_000, 1_900_000_000, 640_000_000, 2_300_000_000, 1_400_000_000, 420_000_000][i])
         }
         s.caches.lastRefresh = now
+        let t0 = now.timeIntervalSince1970
+        s.capacity.samples = (0..<(7 * 1440)).compactMap { i -> StatSample? in
+            guard i % 5 == 0 else { return nil }
+            let t = t0 - Double(i) * 60
+            let hour = Calendar.current.component(.hour, from: Date(timeIntervalSince1970: t))
+            let work = (9...18).contains(hour)
+            let busy = work ? (i % 3 == 0 ? 3 : 2) : 0
+            return StatSample(t: t, c: work ? 0.45 + Double(i % 7) * 0.03 : 0.04, m: work ? 0.62 : 0.4, p: 1, s: 0.3, b: busy, a: 3)
+        }.reversed()
+        s.capacity.decisions = [CapacityDecision(t: t0 - 3 * 86400, from: 2, to: 3, reason: "At full load the CPU stayed below 58% and memory below 66%.")]
+        s.capacity.verdict = s.capacity.evaluate(running: 3, hw: HardwareProbe.info())
     }
 }
