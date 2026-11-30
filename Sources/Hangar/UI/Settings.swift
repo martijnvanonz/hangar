@@ -43,6 +43,17 @@ struct UpdatesPanel: View {
     }
 }
 
+struct KVSmall: View {
+    let key: String
+    let value: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Stencil(key, color: HG.faint, size: 8.5)
+            Text(value).font(HG.mono(13, .semibold)).foregroundStyle(HG.text)
+        }
+    }
+}
+
 struct SettingsView: View {
     @Environment(AppState.self) private var app
     @Environment(\.dismiss) private var dismiss
@@ -56,6 +67,7 @@ struct SettingsView: View {
     @State private var loginItem = false
     @State private var keepAwake = true
     @State private var lidAwake = true
+    @State private var displayOn = false
     @State private var powerMessage: String?
     @State private var applyingPower = false
     let hw = HardwareProbe.info()
@@ -121,18 +133,30 @@ struct SettingsView: View {
                             if app.power?.hasLid ?? false {
                                 PowerToggle(title: "Stay awake with the lid closed", text: "Keep the Mac on power and give it space for air. On battery it does not sleep until the battery is empty.", isOn: $lidAwake)
                             }
+                            PowerToggle(title: "Keep the display on", text: "Only on the power adapter. With the lid closed the display is always off.", isOn: $displayOn)
+                            if let b = app.battery {
+                                Rectangle().fill(HG.stroke).frame(height: 1)
+                                HStack(spacing: 16) {
+                                    KVSmall(key: "Battery", value: "\(b.percent)%")
+                                    KVSmall(key: "Health", value: b.healthPercent.map { "\($0)%" } ?? "–")
+                                    KVSmall(key: "Cycles", value: b.cycles.map(String.init) ?? "–")
+                                    KVSmall(key: "Limit", value: b.limit.map { "\($0)%" } ?? (b.limitKnown ? "none" : "?"))
+                                }
+                                ChargeLimitNote(battery: b)
+                                Rectangle().fill(HG.stroke).frame(height: 1)
+                            }
                             HStack {
                                 if let t = powerMessage { Text(t).font(HG.ui(11.5)).foregroundStyle(t.hasPrefix("Saved") ? HG.green : HG.red) }
                                 Spacer()
                                 Button {
                                     applyingPower = true
                                     Task {
-                                        powerMessage = await app.setPower(keepAwake: keepAwake, lidAwake: lidAwake && (app.power?.hasLid ?? false)) ?? "Saved."
+                                        powerMessage = await app.setPower(keepAwake: keepAwake, lidAwake: lidAwake && (app.power?.hasLid ?? false), displayOn: displayOn) ?? "Saved."
                                         applyingPower = false
                                     }
                                 } label: { HStack { if applyingPower { ProgressView().controlSize(.small) }; Text("Apply") } }
                                 .buttonStyle(GhostButtonStyle())
-                                .disabled(applyingPower || (keepAwake == (app.power?.awakeOnAC ?? !keepAwake) && lidAwake == (app.power?.sleepDisabled ?? !lidAwake)))
+                                .disabled(applyingPower || (keepAwake == (app.power?.awakeOnAC ?? !keepAwake) && lidAwake == (app.power?.sleepDisabled ?? !lidAwake) && displayOn == (app.power?.displayAwake ?? !displayOn)))
                             }
                         }
                     }
@@ -192,11 +216,14 @@ struct SettingsView: View {
             loginItem = app.launchAtLogin
             keepAwake = app.power?.awakeOnAC ?? app.config.keepAwake
             lidAwake = app.power?.sleepDisabled ?? app.config.lidAwake
+            displayOn = app.power?.displayAwake ?? app.config.displayAwake
         }
         .task {
             app.power = await PowerManager.status()
             keepAwake = app.power?.awakeOnAC ?? keepAwake
             lidAwake = app.power?.sleepDisabled ?? lidAwake
+            displayOn = app.power?.displayAwake ?? displayOn
+            app.battery = await BatteryReader.read()
         }
         .confirmationDialog("Remove this Mac from Hangar?", isPresented: $confirmRemove) {
             Button("Remove \(app.slots.count) bays", role: .destructive) {

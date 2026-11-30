@@ -127,6 +127,7 @@ struct BaysHeader: View {
             .labelStyle(DotLabelStyle())
             .font(HG.mono(11.5, .medium))
             if let p = app.power { PowerChip(status: p) }
+            if let b = app.battery { BatteryChip(battery: b) }
             Spacer()
             Button { Task { await app.startAll() } } label: { Label("Start all", systemImage: "play.fill") }
                 .buttonStyle(GhostButtonStyle())
@@ -155,6 +156,26 @@ struct PowerChip: View {
         .background(Capsule().fill(color.opacity(0.11)))
         .overlay(Capsule().strokeBorder(color.opacity(0.25)))
         .help(help)
+    }
+}
+
+struct BatteryChip: View {
+    let battery: BatteryStatus
+    var body: some View {
+        let ok = battery.limitOK || !battery.onAC
+        let color = ok ? HG.dim : HG.amber
+        HStack(spacing: 5) {
+            Image(systemName: battery.charging ? "battery.100percent.bolt" : "battery.75percent").font(.system(size: 10))
+            Text(battery.limitOK ? "\(battery.percent)% · LIMIT \(battery.limit ?? 0)%" : (battery.onAC && battery.limitKnown ? "\(battery.percent)% · NO LIMIT" : "\(battery.percent)%"))
+                .font(HG.mono(9.5, .bold)).tracking(1.2)
+        }
+        .foregroundStyle(color)
+        .padding(.horizontal, 8).padding(.vertical, 3)
+        .background(Capsule().fill(color.opacity(0.1)))
+        .overlay(Capsule().strokeBorder(color.opacity(0.22)))
+        .help(battery.limitOK ? "Health \(battery.healthPercent.map { "\($0)%" } ?? "?") · \(battery.cycles ?? 0) cycles"
+                              : "Set a charge limit of 80% in System Settings › Battery › ⓘ next to Charging.")
+        .onTapGesture { if !battery.limitOK { NSWorkspace.shared.open(BatteryReader.settingsURL) } }
     }
 }
 

@@ -42,7 +42,8 @@ enum DemoData {
         s.slots[3].loaded = false
         s.slots[3].pid = nil
         s.lastGitHubSync = now
-        s.power = PowerManager.Status(hasLid: true, acSleepMinutes: 0, sleepDisabled: true, onBattery: false)
+        s.power = PowerManager.Status(hasLid: true, acSleepMinutes: 0, sleepDisabled: true, onBattery: false, acDisplaySleepMinutes: 5)
+        s.battery = BatteryStatus(percent: 80, charging: false, onAC: true, healthPercent: 94, cycles: 76, limit: 80, limitKnown: true)
         let d = s.docker
         d.mode = .colima
         d.running = true

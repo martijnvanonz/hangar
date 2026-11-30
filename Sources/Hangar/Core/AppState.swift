@@ -17,6 +17,7 @@ final class AppState {
     var lastError: String?
     var githubError: String?
     var power: PowerManager.Status?
+    var battery: BatteryStatus?
     var lastGitHubSync: Date?
     @ObservationIgnored var token: String?
     let demo = ProcessInfo.processInfo.environment["HANGAR_DEMO"] == "1"
@@ -35,7 +36,7 @@ final class AppState {
         if demo { DemoData.apply(self); return }
         if config.setupComplete { token = TokenStore.read() }
         capacity.load()
-        Task { power = await PowerManager.status() }
+        Task { power = await PowerManager.status(); battery = await BatteryReader.read() }
         rebuildSlots()
         Task { await loop() }
     }
@@ -57,7 +58,7 @@ final class AppState {
                 if tick % 3 == 0 { await refreshGitHub() }
                 if tick % 3 == 1 { await docker.refresh(config: config) }
                 if tick % 60 == 2 { await caches.refresh(slots: config.slots) }
-                if tick % 12 == 0 { power = await PowerManager.status() }
+                if tick % 12 == 0 { power = await PowerManager.status(); battery = await BatteryReader.read() }
                 if tick % 12 == 6 { await capacity.tick(self) }
             }
             tick += 1
@@ -223,13 +224,16 @@ final class AppState {
     }
 
     /// Returns an error text, or nil when the change worked.
-    func setPower(keepAwake: Bool, lidAwake: Bool) async -> String? {
+    func setPower(keepAwake: Bool, lidAwake: Bool, displayOn: Bool) async -> String? {
         let before = await PowerManager.status()
         if let m = before.acSleepMinutes, m > 0 { config.previousACSleep = m }
+        if let m = before.acDisplaySleepMinutes, m > 0 { config.previousDisplaySleep = m }
         do {
-            try await PowerManager.apply(keepAwake: keepAwake, lidAwake: lidAwake, restoreSleep: config.previousACSleep)
+            try await PowerManager.apply(keepAwake: keepAwake, lidAwake: lidAwake, displayOn: displayOn,
+                                         restoreSleep: config.previousACSleep, restoreDisplay: config.previousDisplaySleep)
             config.keepAwake = keepAwake
             config.lidAwake = lidAwake
+            config.displayAwake = displayOn
             config.save()
             power = await PowerManager.status()
             return nil

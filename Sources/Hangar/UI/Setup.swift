@@ -43,7 +43,9 @@ final class SetupModel {
     var cltWaiting = false
     var keepAwake = true
     var lidAwake = true
+    var displayOn = false
     var power: PowerManager.Status?
+    var battery: BatteryStatus?
     var count = 2
 
     var machineName = HardwareProbe.defaultName()
@@ -202,7 +204,8 @@ final class SetupModel {
 
         let wantLid = lidAwake && (power?.hasLid ?? true)
         var list = [InstallTask(id: "token", title: "Save the token on this Mac")]
-        if keepAwake || wantLid { list.append(InstallTask(id: "power", title: "Keep this Mac awake")) }
+        let changePower = keepAwake || wantLid || displayOn
+        if changePower { list.append(InstallTask(id: "power", title: "Keep this Mac awake")) }
         list += [
                     InstallTask(id: "runner", title: "Download the GitHub runner")]
         if c.dockerMode == .colima {
@@ -219,17 +222,22 @@ final class SetupModel {
             c.save()
             set("token", .done)
 
-            if keepAwake || wantLid {
+            if changePower {
                 set("power", .running, detail: "macOS asks for your password")
-                if let mins = (await PowerManager.status()).acSleepMinutes, mins > 0 { c.previousACSleep = mins }
+                let before = await PowerManager.status()
+                if let mins = before.acSleepMinutes, mins > 0 { c.previousACSleep = mins }
+                if let mins = before.acDisplaySleepMinutes, mins > 0 { c.previousDisplaySleep = mins }
                 do {
-                    try await PowerManager.apply(keepAwake: keepAwake, lidAwake: wantLid, restoreSleep: c.previousACSleep)
+                    try await PowerManager.apply(keepAwake: keepAwake, lidAwake: wantLid, displayOn: displayOn,
+                                                 restoreSleep: c.previousACSleep, restoreDisplay: c.previousDisplaySleep)
                     c.keepAwake = keepAwake
                     c.lidAwake = wantLid
-                    set("power", .done, detail: [keepAwake ? "No sleep on the power adapter" : nil, wantLid ? "no sleep with the lid closed" : nil].compactMap { $0 }.joined(separator: " · "))
+                    c.displayAwake = displayOn
+                    set("power", .done, detail: [keepAwake ? "No sleep on the power adapter" : nil, wantLid ? "no sleep with the lid closed" : nil, displayOn ? "display stays on" : nil].compactMap { $0 }.joined(separator: " · "))
                 } catch {
                     c.keepAwake = false
                     c.lidAwake = false
+                    c.displayAwake = false
                     set("power", .skipped, detail: "Skipped. You can turn it on later in Settings.")
                 }
                 c.save()
@@ -894,10 +902,37 @@ struct PowerChoice: View {
                 if m.power?.hasLid ?? true {
                     PowerToggle(title: "Stay awake with the lid closed", text: "Keep the Mac on power and give it space for air. On battery it does not sleep until the battery is empty.", isOn: $m.lidAwake)
                 }
+                PowerToggle(title: "Keep the display on", text: "Only on the power adapter. With the lid closed the display is always off.", isOn: $m.displayOn)
                 Text("macOS asks for your password one time. You can change this later in Settings.").font(HG.ui(11)).foregroundStyle(HG.faint)
+                if let b = m.battery { ChargeLimitNote(battery: b) }
             }
         }
-        .task { m.power = await PowerManager.status() }
+        .task { m.power = await PowerManager.status(); m.battery = await BatteryReader.read() }
+    }
+}
+
+/// Reminder to set the macOS Charge Limit (System Settings › Battery › Charging ⓘ). Hangar cannot set it itself.
+struct ChargeLimitNote: View {
+    let battery: BatteryStatus
+    var body: some View {
+        if battery.limitOK {
+            HStack(spacing: 8) {
+                Image(systemName: "battery.75percent").foregroundStyle(HG.green)
+                Text("Charge limit is on: the battery stops at \(battery.limit ?? 0)%.").font(HG.ui(11.5)).foregroundStyle(HG.dim)
+            }
+        } else {
+            HStack(alignment: .top, spacing: 10) {
+                Image(systemName: "battery.100percent.bolt").foregroundStyle(HG.amber)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(battery.limitKnown ? "No charge limit found. A Mac on the power adapter all day keeps its battery at 100%, and that wears the battery out."
+                                            : "Hangar cannot see if a charge limit is on.")
+                        .font(HG.ui(11.5)).foregroundStyle(HG.text).fixedSize(horizontal: false, vertical: true)
+                    Text("Set it to 80% in System Settings › Battery › ⓘ next to Charging.").font(HG.ui(11.5)).foregroundStyle(HG.dim)
+                    Button { NSWorkspace.shared.open(BatteryReader.settingsURL) } label: { Label("Open Battery settings", systemImage: "arrow.up.right") }
+                        .buttonStyle(GhostButtonStyle(tint: HG.amber))
+                }
+            }
+        }
     }
 }
 
