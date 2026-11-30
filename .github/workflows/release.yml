@@ -1,0 +1,24 @@
+name: Release
+
+# Push a tag like v1.2.0. This builds Hangar.zip and publishes it as a GitHub Release.
+# Installed apps find it within 6 hours and offer the update.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: xcodebuild -version && swift --version
+      - name: Build
+        run: HANGAR_VERSION="${GITHUB_REF_NAME#v}" HANGAR_BUILD="${GITHUB_RUN_NUMBER}" ./build.sh
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/Hangar.zip --title "Hangar $GITHUB_REF_NAME" --generate-notes
