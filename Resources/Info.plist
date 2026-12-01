@@ -13,6 +13,8 @@
     <key>LSMinimumSystemVersion</key><string>14.0</string>
     <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSLocalNetworkUsageDescription</key><string>Hangar finds the runner Macs on your network to show their CPU, memory and disk.</string>
+    <key>NSBonjourServices</key><array><string>_hangar._tcp</string></array>
     <key>NSHumanReadableCopyright</key><string>Vibe Lab</string>
 </dict>
 </plist>

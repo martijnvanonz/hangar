@@ -19,11 +19,16 @@ final class SetupModel {
     }
 
     var step: Step = .connect
+    var mode: HangarConfig.Mode = .runner
     var org = ""
     var token = ""
     var connecting = false
     var connectError: String?
     var connectedOrg: String?
+    /// The login that the last good connect gave. A change of the organization field to this value is not an edit by the user.
+    var verifiedLogin: String?
+    /// More than one organization fits the token: the user selects one.
+    var orgChoices: [String] = []
     var groups: [GitHubAPI.RunnerGroup] = []
     var groupID = 1
     var existingRunners: [GitHubAPI.Runner] = []
@@ -75,14 +80,29 @@ final class SetupModel {
         connecting = true
         connectError = nil
         let api = GitHubAPI(token: token.trimmingCharacters(in: .whitespacesAndNewlines))
-        let o = org.trimmingCharacters(in: .whitespacesAndNewlines)
+        var o = org.trimmingCharacters(in: .whitespacesAndNewlines)
+        orgChoices = []
+        if o.isEmpty {
+            // No name typed: ask GitHub which organizations the token can see.
+            let found = ((try? await api.myOrgs()) ?? []).map(\.login)
+            if found.count == 1 {
+                o = found[0]
+            } else {
+                orgChoices = found
+                connectError = found.isEmpty ? "Type the name of the organization. A fine-grained token does not tell Hangar which organization it is for." : nil
+                connectedOrg = nil
+                connecting = false
+                return
+            }
+        }
         do {
             let info = try await api.org(o)
             existingRunners = try await api.runners(o)
             groups = (try? await api.runnerGroups(o)) ?? []
             groupID = groups.first(where: { $0.name == "Default" })?.id ?? groups.first?.id ?? 1
-            connectedOrg = info.name ?? info.login
+            verifiedLogin = info.login
             org = info.login
+            connectedOrg = info.name ?? info.login
         } catch {
             connectError = error.localizedDescription
             connectedOrg = nil
@@ -336,6 +356,8 @@ struct SetupView: View {
         case "name": m.step = .name
         case "docker": m.step = .docker
         case "launch": m.step = .launch
+        case "monitor": m.mode = .monitor
+        case "monitor-token": m.mode = .monitor; m.connectedOrg = nil
         case "installing":
             m.step = .launch
             m.installing = true
@@ -365,7 +387,7 @@ struct SetupRail: View {
             .padding(.bottom, 44)
 
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(SetupModel.Step.allCases, id: \.self) { s in
+                ForEach(m.mode == .monitor ? [SetupModel.Step.connect] : SetupModel.Step.allCases, id: \.self) { s in
                     let done = s.rawValue < m.step.rawValue || (s == .launch && m.installDone)
                     let current = s == m.step
                     HStack(spacing: 14) {
@@ -385,7 +407,7 @@ struct SetupRail: View {
                         }
                     }
                     .padding(.vertical, 9)
-                    if s != .launch {
+                    if s != .launch && m.mode != .monitor {
                         Rectangle().fill(done ? HG.green.opacity(0.35) : HG.stroke).frame(width: 1.5, height: 10).padding(.leading, 12)
                     }
                 }
@@ -431,8 +453,12 @@ struct SetupFooter: View {
                     HStack { if m.connecting { ProgressView().controlSize(.small) }; Text("Connect") }
                 }
                 .buttonStyle(AmberButtonStyle())
-                .disabled(m.org.isEmpty || m.token.count < 20 || m.connecting)
+                .disabled(m.token.count < 20 || m.connecting)
                 .keyboardShortcut(.defaultAction)
+            } else if m.mode == .monitor {
+                Button("Open the monitor") { app.finishMonitorSetup(org: m.org, token: m.token.trimmingCharacters(in: .whitespacesAndNewlines)) }
+                    .buttonStyle(AmberButtonStyle())
+                    .keyboardShortcut(.defaultAction)
             } else {
                 next("Continue")
             }
@@ -493,11 +519,31 @@ struct ConnectStep: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             StepTitle(kicker: "Step 1", title: "Connect to GitHub",
-                      text: "Hangar registers this Mac's runners in your organization. It needs a token that can manage self-hosted runners. The token stays on this Mac, in a file that only your user can read.")
-            HGField(title: "Organization", text: $m.org, placeholder: "my-org")
+                      text: m.mode == .monitor
+                        ? "Hangar shows all runners of your organization, their jobs and the queue. This Mac runs no jobs. It needs a token that can read. The token stays on this Mac, in a file that only your user can read."
+                        : "Hangar registers this Mac's runners in your organization. It needs a token that can manage self-hosted runners. The token stays on this Mac, in a file that only your user can read.")
+            VStack(alignment: .leading, spacing: 7) {
+                Stencil("Use this Mac as")
+                HStack(spacing: 12) {
+                    RoleCard(icon: "airplane", title: "Runner", text: "This Mac runs jobs in bays.", selected: m.mode == .runner) { m.mode = .runner }
+                    RoleCard(icon: "binoculars.fill", title: "Monitor", text: "This Mac only shows the runners and the queue.", selected: m.mode == .monitor) { m.mode = .monitor }
+                }
+                .fixedSize(horizontal: false, vertical: true)
+            }
             HGField(title: "Access token", text: $m.token, placeholder: "github_pat_…", secure: true)
-                .onChange(of: m.token) { m.connectedOrg = nil }
-                .onChange(of: m.org) { m.connectedOrg = nil }
+                .onChange(of: m.token) { m.connectedOrg = nil; m.orgChoices = [] }
+            HGField(title: "Organization", text: $m.org, placeholder: "my-org")
+                .onChange(of: m.org) { if m.org != m.verifiedLogin { m.connectedOrg = nil } }
+            if !m.orgChoices.isEmpty {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("This token can see more than one organization. Select one.").font(HG.ui(12.5)).foregroundStyle(HG.dim)
+                    FlowRow(spacing: 8) {
+                        ForEach(m.orgChoices, id: \.self) { name in
+                            Button(name) { m.org = name; Task { await m.connect() } }.buttonStyle(GhostButtonStyle(tint: HG.amber))
+                        }
+                    }
+                }
+            }
 
             if let e = m.connectError {
                 HStack(alignment: .top, spacing: 8) {
@@ -522,9 +568,17 @@ struct ConnectStep: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Stencil("Make a token", color: HG.text)
                         TokenLine(n: "1", text: "Open the fine-grained token page on GitHub.")
-                        TokenLine(n: "2", text: "Resource owner: your organization.")
-                        TokenLine(n: "3", text: "Organization permissions → Self-hosted runners: Read and write.")
-                        TokenLine(n: "4", text: "A classic token with the admin:org scope also works.")
+                        if m.mode == .monitor {
+                            TokenLine(n: "2", text: "Resource owner: your organization.")
+                            TokenLine(n: "3", text: "Repository access: All repositories. The default, Public repositories, hides your jobs.")
+                            TokenLine(n: "4", text: "Repository permissions → Actions: Read-only.")
+                            TokenLine(n: "5", text: "Organization permissions → Self-hosted runners: Read-only.")
+                            TokenLine(n: "6", text: "A classic token with the repo and admin:org scopes also works.")
+                        } else {
+                            TokenLine(n: "2", text: "Resource owner: your organization.")
+                            TokenLine(n: "3", text: "Organization permissions → Self-hosted runners: Read and write.")
+                            TokenLine(n: "4", text: "A classic token with the admin:org scope also works.")
+                        }
                         Button {
                             NSWorkspace.shared.open(URL(string: "https://github.com/settings/personal-access-tokens/new")!)
                         } label: { Label("Open GitHub token page", systemImage: "arrow.up.right") }
@@ -534,6 +588,33 @@ struct ConnectStep: View {
                 }
             }
         }
+    }
+}
+
+struct RoleCard: View {
+    let icon: String
+    let title: String
+    let text: String
+    let selected: Bool
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: icon).font(.system(size: 16)).foregroundStyle(selected ? HG.amber : HG.dim).frame(width: 22)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title).font(HG.ui(14, .semibold)).foregroundStyle(HG.text)
+                    Text(text).font(HG.ui(11.5)).foregroundStyle(HG.dim).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Image(systemName: selected ? "largecircle.fill.circle" : "circle").foregroundStyle(selected ? HG.amber : HG.faint)
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(selected ? HG.panelHi : HG.panel))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(selected ? HG.amber.opacity(0.5) : HG.stroke))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
     }
 }
 

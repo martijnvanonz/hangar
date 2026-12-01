@@ -2,6 +2,13 @@ import Foundation
 
 struct HangarConfig: Codable, Equatable {
     enum DockerMode: String, Codable, CaseIterable { case colima, existing, none }
+    /// runner: this Mac runs bays. monitor: this Mac only shows the runners of the organization.
+    enum Mode: String, Codable { case runner, monitor }
+
+    var mode: Mode = .runner
+    var shareStats: Bool = true
+    /// A monitor on the local network can start a Hangar update on this Mac.
+    var remoteUpdate: Bool = true
 
     var org: String = ""
     var machineName: String = ""
@@ -28,6 +35,9 @@ struct HangarConfig: Codable, Equatable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let d = HangarConfig()
+        mode = try c.decodeIfPresent(Mode.self, forKey: .mode) ?? d.mode
+        shareStats = try c.decodeIfPresent(Bool.self, forKey: .shareStats) ?? d.shareStats
+        remoteUpdate = try c.decodeIfPresent(Bool.self, forKey: .remoteUpdate) ?? d.remoteUpdate
         org = try c.decodeIfPresent(String.self, forKey: .org) ?? d.org
         machineName = try c.decodeIfPresent(String.self, forKey: .machineName) ?? d.machineName
         extraLabels = try c.decodeIfPresent([String].self, forKey: .extraLabels) ?? d.extraLabels

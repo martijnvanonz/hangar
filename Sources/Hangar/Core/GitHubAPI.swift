@@ -26,6 +26,95 @@ struct GitHubAPI {
         let assets: [Asset]
     }
 
+    struct Repo: Decodable {
+        let full_name: String
+        let `private`: Bool?
+        let archived: Bool?
+        let disabled: Bool?
+        let pushed_at: String?
+    }
+    struct Run: Decodable {
+        let id: Int
+        let name: String?
+        let display_title: String?
+        let status: String?
+        let conclusion: String?
+        let head_branch: String?
+        let updated_at: String?
+        let html_url: String?
+    }
+    struct Job: Decodable {
+        let id: Int
+        let run_id: Int
+        let name: String
+        let status: String
+        let conclusion: String?
+        let created_at: String?
+        let started_at: String?
+        let completed_at: String?
+        let runner_name: String?
+        let labels: [String]
+        let html_url: String?
+    }
+
+    /// Answers that did not change come back as 304. GitHub does not count those against the rate limit.
+    actor ETagCache {
+        static let shared = ETagCache()
+        private var store: [String: (etag: String, data: Data)] = [:]
+        func get(_ key: String) -> (etag: String, data: Data)? { store[key] }
+        func put(_ key: String, etag: String, data: Data) {
+            if store.count > 600 { store.removeAll() }
+            store[key] = (etag, data)
+        }
+    }
+
+    private static let uncached: URLSession = {
+        let c = URLSessionConfiguration.ephemeral
+        c.urlCache = nil
+        c.requestCachePolicy = .reloadIgnoringLocalCacheData
+        return URLSession(configuration: c)
+    }()
+
+    /// GET with If-None-Match, for the calls that the monitor repeats every few seconds.
+    static func cachedGet(_ path: String, token: String) async throws -> Data {
+        var req = URLRequest(url: URL(string: "https://api.github.com/" + path)!)
+        req.timeoutInterval = 20
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        req.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        req.setValue("Hangar", forHTTPHeaderField: "User-Agent")
+        let key = path + "|" + String(token.suffix(6))
+        let cached = await ETagCache.shared.get(key)
+        if let cached { req.setValue(cached.etag, forHTTPHeaderField: "If-None-Match") }
+        let (data, resp) = try await uncached.data(for: req)
+        let http = resp as? HTTPURLResponse
+        let code = http?.statusCode ?? 0
+        if code == 304, let cached { return cached.data }
+        guard (200..<300).contains(code) else {
+            let msg = ((try? JSONSerialization.jsonObject(with: data)) as? [String: Any])?["message"] as? String ?? ""
+            if code == 401 { throw HangarError("GitHub does not accept this token. It is not valid or it has expired.") }
+            if code == 403 || code == 429, msg.lowercased().contains("rate limit") { throw HangarError("GitHub rate limit reached. Hangar tries again later.") }
+            throw HangarError("GitHub answered \(code). \(msg)")
+        }
+        if let etag = http?.value(forHTTPHeaderField: "ETag") { await ETagCache.shared.put(key, etag: etag, data: data) }
+        return data
+    }
+
+    /// Repositories of the organization, newest push first.
+    func repos(_ org: String) async throws -> [Repo] {
+        try JSONDecoder().decode([Repo].self, from: try await Self.cachedGet("orgs/\(org)/repos?sort=pushed&direction=desc&per_page=100&type=all", token: token))
+    }
+
+    func runs(_ repo: String) async throws -> [Run] {
+        struct R: Decodable { let workflow_runs: [Run] }
+        return try JSONDecoder().decode(R.self, from: try await Self.cachedGet("repos/\(repo)/actions/runs?per_page=30", token: token)).workflow_runs
+    }
+
+    func jobs(_ repo: String, run: Int) async throws -> [Job] {
+        struct R: Decodable { let jobs: [Job] }
+        return try JSONDecoder().decode(R.self, from: try await Self.cachedGet("repos/\(repo)/actions/runs/\(run)/jobs?per_page=100&filter=latest", token: token)).jobs
+    }
+
     static func request(_ method: String, _ path: String, token: String?, body: [String: Any]? = nil) async throws -> Data {
         var req = URLRequest(url: URL(string: "https://api.github.com/" + path)!)
         req.httpMethod = method
@@ -57,6 +146,9 @@ struct GitHubAPI {
     }
 
     func org(_ org: String) async throws -> Org { try await get("orgs/\(org)") }
+
+    /// The organizations that this token can see.
+    func myOrgs() async throws -> [Org] { try await get("user/orgs?per_page=100") }
 
     func runnerGroups(_ org: String) async throws -> [RunnerGroup] {
         struct R: Decodable { let runner_groups: [RunnerGroup] }

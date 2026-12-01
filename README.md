@@ -2,7 +2,16 @@
 
 A Mac app that turns a fresh Apple Silicon Mac into a set of GitHub Actions self-hosted runners ("bays"), with Docker and caches, in one window instead of terminal windows.
 
-## What it does
+## Two modes
+
+At the first start you choose how this Mac uses Hangar:
+
+- **Runner** – this Mac runs jobs in bays (the steps below).
+- **Monitor** – this Mac runs nothing. It shows all self-hosted runners of the organization grouped by Mac, the job of each runner, the queue, and the jobs of the last hour. It needs only the organization and a token that can read (Repository access: All repositories, repository permission Actions: Read-only, organization permission Self-hosted runners: Read-only).
+
+The monitor reads the GitHub API every 15 seconds (repositories with a push in the last 30 days, 40 at most). When a runner Mac is on the same network, the monitor also shows its CPU, memory, disk and Docker state, and can start a Hangar update on it. To change a monitor into a runner, use Settings › Mode. To change a runner into a monitor, use Settings › Remove this Mac.
+
+## What it does (runner mode)
 
 1. **Connect** – organization and a token that can manage self-hosted runners (kept in `~/.hangar/token`, mode 600).
 2. **Hardware test** – CPU, disk and network benchmark, Xcode Command Line Tools check, and a recommended number of bays:
@@ -22,6 +31,7 @@ The dashboard shows each bay (current job, elapsed time, recent results, CPU and
 | Shared caches | `~/.hangar/cache` (tool cache via `AGENT_TOOLSDIRECTORY`, Composer via `CI_COMPOSER_CACHE`) |
 | Config | `~/.hangar/config.json` |
 | Sleep | `pmset -c sleep 0` and `pmset -a disablesleep 1` (one admin prompt) |
+| Local stats | Bonjour service `_hangar._tcp` on a free port, while the app is open. `GET /stats` gives numbers and bay names (no token, no job names, no password). `POST /update` with the header `X-Hangar: 1` starts the update to the newest release. Two switches in Settings turn these off. |
 
 Jobs run as the logged-in user, one job at a time per bay. Use it only for private repositories you trust, preferably on a Mac that is only for runners.
 
@@ -37,4 +47,4 @@ Push a tag (`git tag v1.2.0 && git push origin v1.2.0`). The Release workflow bu
 
 Requires Xcode / Swift 6 toolchain, Apple Silicon, macOS 14+. The app is ad-hoc signed: on another Mac, open it once via System Settings › Privacy & Security › Open Anyway. Set `HANGAR_SIGN_IDENTITY` to a Developer ID identity to avoid that.
 
-Debug helpers: `HANGAR_DEMO=1` shows sample data, `HANGAR_SETUP_STEP=hardware|name|docker|launch` opens a setup step, `HANGAR_SNAPSHOT=out.png` saves a screenshot and quits.
+Debug helpers: `HANGAR_DEMO=1` shows sample data (`HANGAR_MODE=monitor` for the monitor, `HANGAR_DEMO_NET=1` to share or find stats on the real network), `HANGAR_SETUP_STEP=hardware|name|docker|launch` opens a setup step, `HANGAR_SNAPSHOT=out.png` saves a screenshot and quits.

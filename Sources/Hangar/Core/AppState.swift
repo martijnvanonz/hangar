@@ -13,6 +13,9 @@ final class AppState {
     let caches = CacheController()
     let updater = Updater()
     let capacity = CapacityController()
+    let fleet = FleetController()
+    @ObservationIgnored private let statsServer = StatsServer()
+    @ObservationIgnored private let hardware = HardwareProbe.info()
     var operation: String?
     var lastError: String?
     var githubError: String?
@@ -26,6 +29,7 @@ final class AppState {
     var busyCount: Int { slots.filter { $0.state == .busy }.count }
     var readyCount: Int { slots.filter { $0.state == .idle }.count }
     var showDashboard: Bool { config.setupComplete || demo }
+    var isMonitor: Bool { config.mode == .monitor }
 
     func start() async {
         guard !started else { return }
@@ -33,8 +37,26 @@ final class AppState {
         Paths.ensure()
         host.start()
         updater.startLoop()
-        if demo { DemoData.apply(self); return }
+        if demo {
+            let env = ProcessInfo.processInfo.environment
+            if env["HANGAR_MODE"] == "monitor" {
+                DemoData.applyMonitor(self)
+                // HANGAR_DEMO_NET=1: real discovery on the network in place of the sample stats.
+                if env["HANGAR_DEMO_NET"] == "1" { fleet.peers.peers = [:]; fleet.peers.start(org: config.org) }
+            } else {
+                DemoData.apply(self)
+                // HANGAR_DEMO_NET=1: shares the stats of this Mac under the sample name.
+                if env["HANGAR_DEMO_NET"] == "1" { Task { await statsLoop() } }
+            }
+            return
+        }
         if config.setupComplete { token = TokenStore.read() }
+        Task { await statsLoop() }
+        if isMonitor {
+            if config.setupComplete { fleet.peers.start(org: config.org) }
+            Task { await loop() }
+            return
+        }
         capacity.load()
         Task { power = await PowerManager.status(); battery = await BatteryReader.read() }
         rebuildSlots()
@@ -53,7 +75,9 @@ final class AppState {
     private func loop() async {
         var tick = 0
         while true {
-            if config.setupComplete {
+            if config.setupComplete && isMonitor {
+                if tick % 3 == 0, let token { await fleet.refresh(org: config.org, token: token) }
+            } else if config.setupComplete {
                 await refreshLocal()
                 if tick % 3 == 0 { await refreshGitHub() }
                 if tick % 3 == 1 { await docker.refresh(config: config) }
@@ -63,6 +87,44 @@ final class AppState {
             }
             tick += 1
             try? await Task.sleep(for: .seconds(5))
+        }
+    }
+
+    /// Runner mode: keeps the local network service in step with the settings and gives it new numbers.
+    private func statsLoop() async {
+        while true {
+            let want = !isMonitor && config.setupComplete && config.shareStats && !config.machineName.isEmpty
+            if want {
+                if statsServer.onUpdate == nil { statsServer.onUpdate = { [weak self] in self?.remoteUpdateAsked() } }
+                if statsServer.name != config.machineName {
+                    statsServer.stop()
+                    statsServer.start(name: config.machineName)
+                }
+                statsServer.update(statsSnapshot())
+            } else if statsServer.name != nil {
+                statsServer.stop()
+            }
+            try? await Task.sleep(for: .seconds(3))
+        }
+    }
+
+    private func statsSnapshot() -> PeerStats {
+        PeerStats(machine: config.machineName, org: config.org, version: "\(updater.current)", chip: hardware.chip, cores: hardware.totalCores,
+                  cpu: host.cpu, memUsedGB: host.memUsedGB, memTotalGB: host.memTotalGB, pressure: host.pressure,
+                  diskFreeGB: host.diskFreeGB, diskTotalGB: host.diskTotalGB,
+                  docker: config.dockerMode == .none ? "off" : (docker.running ? "running" : "stopped"),
+                  containers: docker.containersRunning,
+                  bays: slots.map { PeerStats.Bay(name: $0.name, cpu: $0.cpu, memMB: $0.memMB) },
+                  latest: updater.available ? updater.latest : nil, updating: updater.installing, canUpdate: config.remoteUpdate)
+    }
+
+    /// A monitor asked for the update. Hangar installs only the newest official release, the same as the Update button.
+    private func remoteUpdateAsked() {
+        guard config.remoteUpdate, !updater.installing else { return }
+        if demo { print("HANGAR_REMOTE_UPDATE asked"); return }
+        Task {
+            await updater.check()
+            if updater.available { await updater.install() }
         }
     }
 
@@ -122,7 +184,33 @@ final class AppState {
         config.save()
         rebuildSlots()
         if !started { Task { await start() } } else { Task { await refreshLocal(); await refreshGitHub(); await docker.refresh(config: config); await caches.refresh(slots: config.slots) } }
-        Task { await loop() }
+        // start() already runs the one refresh loop.
+    }
+
+    /// Monitor mode needs only the organization and a token that can read.
+    func finishMonitorSetup(org: String, token: String) {
+        TokenStore.save(token)
+        self.token = token
+        var c = HangarConfig()
+        c.mode = .monitor
+        c.org = org
+        c.setupComplete = true
+        config = c
+        config.save()
+        slots = []
+        fleet.reset()
+        fleet.peers.start(org: org)
+        Task { await fleet.refresh(org: org, token: token) }
+    }
+
+    /// Leaves monitor mode and returns to setup. It changes nothing on GitHub.
+    func leaveMonitor() {
+        fleet.peers.stop()
+        fleet.reset()
+        TokenStore.delete()
+        token = nil
+        config = HangarConfig()
+        config.save()
     }
 
     func startSlot(_ s: RunnerSlot) async {
@@ -242,7 +330,7 @@ final class AppState {
             _ = try await GitHubAPI(token: t).runners(config.org)
             TokenStore.save(t)
             token = t
-            await refreshGitHub()
+            if isMonitor { await fleet.refresh(org: config.org, token: t) } else { await refreshGitHub() }
             return nil
         } catch {
             return error.localizedDescription

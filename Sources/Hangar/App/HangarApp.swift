@@ -69,7 +69,11 @@ struct RootView: View {
     var body: some View {
         ZStack {
             HangarBackground()
-            if app.showDashboard { DashboardView().transition(.opacity) } else { SetupView().transition(.opacity) }
+            if app.showDashboard {
+                if app.isMonitor { MonitorView().transition(.opacity) } else { DashboardView().transition(.opacity) }
+            } else {
+                SetupView().transition(.opacity)
+            }
         }
         .animation(.easeInOut(duration: 0.4), value: app.showDashboard)
         .task { await app.start() }
