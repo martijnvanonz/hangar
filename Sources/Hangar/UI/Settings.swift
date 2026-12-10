@@ -37,7 +37,7 @@ struct UpdatesPanel: View {
                             .disabled(u.installing)
                     }
                 }
-                Text("Hangar checks GitHub every 6 hours. The bays keep running during an update.").font(HG.ui(11.5)).foregroundStyle(HG.faint)
+                Text("Hangar checks GitHub every \(app.isMonitor ? "15 minutes, also for the runner Macs" : "6 hours"). The bays keep running during an update.").font(HG.ui(11.5)).foregroundStyle(HG.faint)
             }
         }
     }

@@ -37,7 +37,7 @@ Jobs run as the logged-in user, one job at a time per bay. Use it only for priva
 
 ## Updates
 
-Push a tag (`git tag v1.2.0 && git push origin v1.2.0`). The Release workflow builds `Hangar.zip` and publishes a GitHub Release. Installed apps check every 6 hours, verify the SHA-256 of the download, replace themselves and restart. The bays keep running during an update.
+Push a tag (`git tag v1.2.0 && git push origin v1.2.0`). The Release workflow builds `Hangar.zip` and publishes a GitHub Release. Installed apps check every 6 hours (a monitor every 15 minutes), verify the SHA-256 of the download, replace themselves and restart. The bays keep running during an update. A monitor shows the update button for each runner Mac with an older version, and the runner Mac then looks for the release itself.
 
 ## Build
 

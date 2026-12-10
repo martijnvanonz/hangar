@@ -36,7 +36,8 @@ final class AppState {
         started = true
         Paths.ensure()
         host.start()
-        updater.startLoop()
+        // A monitor also finds updates for the runner Macs, so it looks more often.
+        updater.startLoop { [weak self] in self?.isMonitor == true ? 15 * 60 : 6 * 3600 }
         if demo {
             let env = ProcessInfo.processInfo.environment
             if env["HANGAR_MODE"] == "monitor" {

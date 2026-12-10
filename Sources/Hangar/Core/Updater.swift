@@ -32,14 +32,22 @@ final class Updater {
         return x != y && !x.lexicographicallyPrecedes(y)
     }
 
-    func startLoop() {
+    /// The newest version that a Mac with version `installed` can get. `reported` is what that Mac found itself:
+    /// it looks only every 6 hours, so this monitor also uses the release that it knows.
+    func newer(than installed: String, reported: String?) -> String? {
+        [latest, reported].compactMap { $0 }.filter { Self.isNewer($0, than: installed) }
+            .max { Self.isNewer($1, than: $0) }
+    }
+
+    /// `interval` gives the seconds until the next check.
+    func startLoop(interval: @escaping @MainActor () -> Double) {
         guard !looping else { return }
         looping = true
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(5))
             while true {
                 await check()
-                try? await Task.sleep(for: .seconds(6 * 3600))
+                try? await Task.sleep(for: .seconds(interval()))
             }
         }
     }

@@ -144,7 +144,7 @@ struct MachineSection: View {
                 if let e = updateError { Text(e).font(HG.ui(11)).foregroundStyle(HG.red).lineLimit(1) }
                 if peers.isUpdating(machine.name) {
                     HStack(spacing: 6) { ProgressView().controlSize(.small); Text("Updating Hangar").font(HG.ui(12)).foregroundStyle(HG.dim) }
-                } else if let s = stats, let v = s.latest, s.canUpdate == true {
+                } else if let s = stats, s.canUpdate == true, let v = app.updater.newer(than: s.version, reported: s.latest) {
                     Button { confirmUpdate = true } label: { Label("Update to \(v)", systemImage: "arrow.down.circle.fill") }
                         .buttonStyle(GhostButtonStyle(tint: HG.amber))
                         .confirmationDialog("Update Hangar on \(machine.name) to \(v)?", isPresented: $confirmUpdate) {
