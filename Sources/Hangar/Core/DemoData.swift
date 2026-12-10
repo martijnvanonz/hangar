@@ -112,7 +112,7 @@ enum DemoData {
             let busy = work ? (i % 3 == 0 ? 3 : 2) : 0
             return StatSample(t: t, c: work ? 0.45 + Double(i % 7) * 0.03 : 0.04, m: work ? 0.62 : 0.4, p: 1, s: 0.3, b: busy, a: 3)
         }.reversed()
-        s.capacity.decisions = [CapacityDecision(t: t0 - 3 * 86400, from: 2, to: 3, reason: "At full load the CPU stayed below 58% and memory below 66%.")]
-        s.capacity.verdict = s.capacity.evaluate(running: 3, hw: HardwareProbe.info())
+        s.capacity.decisions = [CapacityDecision(t: t0 - 3 * 86400, from: 2, to: 3, reason: "At full load the CPU stayed below 58%, without memory pressure.")]
+        s.capacity.verdict = s.capacity.evaluate(running: 3, hw: HardwareProbe.info(), docker: true)
     }
 }

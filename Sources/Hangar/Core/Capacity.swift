@@ -47,7 +47,10 @@ final class CapacityController {
     static let samplesFile = dir + "/samples.jsonl"
     static let decisionsFile = dir + "/decisions.json"
     static let keepDays = 30.0
+    /// Memory pressure, swap and a hot CPU count over this period, so an old problem does not count for weeks.
     static let windowDays = 7.0
+    /// Full load counts over this period, so a Mac with little work also gets to `neededHours`.
+    static let learnDays = 30.0
     static let neededHours = 5.0
     static let cooldown: TimeInterval = 24 * 3600
 
@@ -101,43 +104,55 @@ final class CapacityController {
         max(1, min(12, hw.pCores, Int((hw.memGB - 6) / 3.5)))
     }
 
+    /// Hangar never goes below this number by itself: half of the recommended number, rounded up.
+    static func minBays(_ hw: HardwareInfo, docker: Bool) -> Int {
+        min(maxBays(hw), max(1, (HardwareProbe.recommend(hw, docker: docker).count + 1) / 2))
+    }
+
     static func percentile(_ values: [Double], _ p: Double) -> Double? {
         guard !values.isEmpty else { return nil }
         let sorted = values.sorted()
         return sorted[min(sorted.count - 1, Int(Double(sorted.count - 1) * p))]
     }
 
-    func evaluate(running: Int, hw: HardwareInfo) -> CapacityVerdict {
+    func evaluate(running: Int, hw: HardwareInfo, docker: Bool) -> CapacityVerdict {
         let now = Date().timeIntervalSince1970
-        let since = max(now - Self.windowDays * 86400, decisions.last?.t ?? 0)
-        let win = samples.filter { $0.t >= since && $0.a > 0 }
-        let full = win.filter(\.fullLoad)
+        let since = max(now - Self.learnDays * 86400, decisions.last?.t ?? 0)
+        let learned = samples.filter { $0.t >= since && $0.a > 0 }
+        let full = learned.filter(\.fullLoad)
+        let win = learned.filter { $0.t >= now - Self.windowDays * 86400 }
+        let recentFull = win.filter(\.fullLoad)
         let fullHours = Double(full.count) / 60
         let pressureShare = win.isEmpty ? 0 : Double(win.filter { $0.p >= 2 }.count) / Double(win.count)
         let swapGrowth = max(0, (win.last?.s ?? 0) - (win.map(\.s).min() ?? 0))
         let p95c = Self.percentile(full.map(\.c), 0.95)
         let p95m = Self.percentile(full.map(\.m), 0.95)
-        let hotShare = full.isEmpty ? 0 : Double(full.filter { $0.c > 0.95 }.count) / Double(full.count)
+        let hotShare = recentFull.isEmpty ? 0 : Double(recentFull.filter { $0.c > 0.95 }.count) / Double(recentFull.count)
         let top = Self.maxBays(hw)
+        let floor = Self.minBays(hw, docker: docker)
         func v(_ k: CapacityVerdict.Kind, _ h: String, _ d: String) -> CapacityVerdict {
             CapacityVerdict(kind: k, headline: h, detail: d, fullLoadHours: fullHours, neededHours: Self.neededHours,
                             p95CPU: p95c, p95Mem: p95m, pressureShare: pressureShare, swapGrowth: swapGrowth, maxBays: top)
         }
 
-        if running > 1 && pressureShare > 0.05 {
-            return v(.remove, "Too many bays", "Memory pressure in \(Int(pressureShare * 100))% of the time. One bay less gives the others more memory.")
+        // macOS keeps old data in swap when there is no problem, so swap counts only together with memory pressure.
+        var tooMany: String?
+        if pressureShare > 0.05 {
+            tooMany = "Memory pressure in \(Int(pressureShare * 100))% of the time."
+        } else if swapGrowth > 2 && pressureShare > 0.01 {
+            tooMany = String(format: "Swap grew by %.1f GB and there was memory pressure.", swapGrowth)
+        } else if recentFull.count >= 120 && hotShare > 0.3 {
+            tooMany = "At full load the CPU was at its maximum \(Int(hotShare * 100))% of the time."
         }
-        if running > 1 && swapGrowth > 2 {
-            return v(.remove, "Too many bays", String(format: "Swap grew by %.1f GB. One bay less stops the swapping.", swapGrowth))
-        }
-        if running > 1 && fullHours >= 2 && hotShare > 0.3 {
-            return v(.remove, "Too many bays", "At full load the CPU was at its maximum \(Int(hotShare * 100))% of the time. Jobs become slower than with one bay less.")
+        if let tooMany {
+            if running > floor { return v(.remove, "Too many bays", tooMany + " One bay less gives the others more room.") }
+            return v(.hold, "At the minimum", tooMany + " Hangar does not go below \(floor) \(floor == 1 ? "bay" : "bays") by itself.")
         }
         if fullHours < Self.neededHours {
             return v(.learning, "Learning", String(format: "%.1f of %.0f hours at full load (all bays busy) measured.", fullHours, Self.neededHours))
         }
-        if let c = p95c, let m = p95m, c < 0.70, m < 0.80, pressureShare == 0, swapGrowth < 0.5, hw.diskFreeGB > 60, running < top {
-            return v(.add, "Room for one more bay", "At full load the CPU stayed below \(Int((c * 100).rounded()))% and memory below \(Int((m * 100).rounded()))%.")
+        if let c = p95c, c < 0.70, pressureShare < 0.01, hw.diskFreeGB > 60, running < top {
+            return v(.add, "Room for one more bay", "At full load the CPU stayed below \(Int((c * 100).rounded()))%, without memory pressure.")
         }
         if running >= top {
             return v(.hold, "At the safe maximum", "\(top) bays is the top for this Mac's cores and memory.")
@@ -171,7 +186,7 @@ final class CapacityController {
         append(StatSample(t: Date().timeIntervalSince1970, c: recent.reduce(0, +) / Double(max(1, recent.count)),
                           m: h.memUsedGB / max(1, h.memTotalGB), p: h.pressure, s: Self.swapGB(), b: busy, a: running))
         let hw = HardwareProbe.info()
-        let v = evaluate(running: running, hw: hw)
+        let v = evaluate(running: running, hw: hw, docker: app.config.dockerMode != .none)
         verdict = v
         guard app.config.autoCapacity, app.operation == nil, cooldownEnds == nil, app.token != nil else { waitingForIdle = false; return }
 
@@ -198,6 +213,14 @@ final class CapacityController {
         case .hold, .learning:
             waitingForIdle = false
         }
+    }
+
+    /// A change by hand is a new start: new measurements, and a new wait before Hangar changes the number.
+    func recordManual(from: Int, to: Int) {
+        guard from != to else { return }
+        idleTicks = 0
+        waitingForIdle = false
+        record(from: from, to: to, reason: "Changed by hand. Hangar measures again from here.")
     }
 
     private func record(from: Int, to: Int, reason: String) {

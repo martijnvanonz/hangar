@@ -94,7 +94,7 @@ struct SettingsView: View {
                                 Stepper2(value: $bays, range: 0...16)
                                 Text("Recommended: \(rec)").font(HG.ui(12)).foregroundStyle(HG.dim)
                                 Spacer()
-                                Button("Apply") { Task { await app.setBayCount(bays) } }
+                                Button("Apply") { Task { await app.setBayCount(bays, byHand: true) } }
                                     .buttonStyle(AmberButtonStyle())
                                     .disabled(bays == app.slots.count || app.operation != nil)
                             }
@@ -214,7 +214,7 @@ struct SettingsView: View {
                             Text("The bays start at login without the app. This only opens the dashboard.").font(HG.ui(11.5)).foregroundStyle(HG.faint)
                             Toggle("Adjust the number of bays automatically", isOn: Binding(get: { app.config.autoCapacity }, set: { app.config.autoCapacity = $0; app.config.save() }))
                                 .toggleStyle(.switch).tint(HG.amber).font(HG.ui(12.5)).foregroundStyle(HG.text)
-                            Text("Hangar learns from 5 hours of full load. It adds or removes at most one bay per day, never above the safe maximum, and never stops a bay that runs a job.")
+                            Text("Hangar learns from 5 hours of full load. It adds or removes at most one bay per day, never above the safe maximum or below half of the recommended number, and never stops a bay that runs a job.")
                                 .font(HG.ui(11.5)).foregroundStyle(HG.faint).fixedSize(horizontal: false, vertical: true)
                             Toggle("Share stats on the local network", isOn: Binding(get: { app.config.shareStats }, set: { app.config.shareStats = $0; app.config.save() }))
                                 .toggleStyle(.switch).tint(HG.amber).font(HG.ui(12.5)).foregroundStyle(HG.text)

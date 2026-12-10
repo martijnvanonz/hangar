@@ -234,8 +234,9 @@ final class AppState {
     func stopAll() async { for s in slots where s.loaded { await stopSlot(s) } }
 
     /// Adds bays at the end or removes them from the end.
-    func setBayCount(_ n: Int) async {
+    func setBayCount(_ n: Int, byHand: Bool = false) async {
         guard let token, n != slots.count, n >= 0 else { return }
+        let before = config.slots.count
         lastError = nil
         if n > slots.count {
             operation = "Adding bays"
@@ -265,6 +266,7 @@ final class AppState {
                 config.save()
             }
         }
+        if byHand { capacity.recordManual(from: before, to: config.slots.count) }
         rebuildSlots()
         operation = nil
         await refreshLocal()
