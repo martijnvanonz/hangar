@@ -41,11 +41,12 @@ enum DemoData {
                                      pressure: 1, diskFreeGB: 212, diskTotalGB: 494, docker: "running", containers: 3,
                                      bays: [.init(name: "mac-mini-m2-1", cpu: 312, memMB: 1840), .init(name: "mac-mini-m2-2", cpu: 188, memMB: 2410),
                                             .init(name: "mac-mini-m2-3", cpu: 0.4, memMB: 212), .init(name: "mac-mini-m2-4", cpu: 0.2, memMB: 198)],
-                                     latest: "v1.3.0", updating: false, canUpdate: true),
+                                     latest: "v1.3.0", updating: false, canUpdate: true, maxBays: 7),
         ]
     }
 
     static func apply(_ s: AppState) {
+        s.config.mode = .runner
         s.config.org = "acme"
         s.config.machineName = "mac-mini-m2"
         s.config.dockerMode = .colima

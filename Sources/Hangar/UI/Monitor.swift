@@ -169,6 +169,7 @@ struct MachineSection: View {
                         .help("CPU, memory and disk show when this Mac is on your network, Hangar is open on it, and it shares its stats.")
                 }
             }
+            if let s = stats, let top = s.maxBays { BayCountRow(machine: machine.name, stats: s, top: top) }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 300, maximum: 460), spacing: 14)], spacing: 14) {
                 ForEach(machine.runners) { r in
                     FleetRunnerCard(runner: r, bay: stats?.bays.first { $0.name == r.name })
@@ -187,6 +188,57 @@ struct MachineSection: View {
             if s.docker != "off" { parts.append(s.docker == "running" ? "Docker: \(s.containers) containers" : "Docker stopped") }
         }
         return parts.joined(separator: "  ·  ")
+    }
+}
+
+/// Sets the number of bays of a runner Mac on the local network.
+struct BayCountRow: View {
+    @Environment(AppState.self) private var app
+    let machine: String
+    let stats: PeerStats
+    let top: Int
+    /// The number that the user chose and did not apply yet.
+    @State private var wanted: Int?
+    @State private var sending = false
+    @State private var confirm = false
+    @State private var error: String?
+
+    var body: some View {
+        let now = stats.bays.count
+        let count = wanted ?? now
+        HStack(spacing: 12) {
+            Stencil("Bays", color: HG.faint)
+            if let op = stats.operation {
+                ProgressView().controlSize(.small)
+                Text(op).font(HG.ui(12)).foregroundStyle(HG.dim).lineLimit(1)
+            } else {
+                Text("\(count)").font(HG.mono(17, .bold)).foregroundStyle(count == now ? HG.text : HG.amber).monospacedDigit()
+                Stepper2(value: Binding(get: { count }, set: { wanted = $0 == now ? nil : $0; error = nil }), range: 1...max(1, top))
+                    .disabled(sending)
+                if count != now {
+                    Button("Apply") { confirm = true }.buttonStyle(GhostButtonStyle(tint: HG.amber)).disabled(sending)
+                    Button("Cancel") { wanted = nil }.buttonStyle(GhostButtonStyle()).disabled(sending)
+                } else {
+                    Text("Maximum \(top)").font(HG.mono(10.5)).foregroundStyle(HG.faint)
+                }
+                if let e = error ?? stats.bayError { Text(e).font(HG.ui(11)).foregroundStyle(HG.red).lineLimit(1).help(e) }
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(height: 32)
+        .confirmationDialog("Change \(machine) from \(now) to \(count) \(count == 1 ? "bay" : "bays")?", isPresented: $confirm) {
+            Button("Change to \(count) \(count == 1 ? "bay" : "bays")") {
+                sending = true
+                Task {
+                    error = await app.fleet.peers.requestBays(machine, count: count)
+                    if error == nil { wanted = nil }
+                    sending = false
+                }
+            }
+        } message: {
+            Text(count > now ? "The Mac installs the new bays and adds them to GitHub."
+                 : "The Mac removes the last bays. A bay that runs a job is removed after the job ends.")
+        }
     }
 }
 

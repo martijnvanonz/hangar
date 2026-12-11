@@ -30,10 +30,23 @@ struct PeerStats: Codable, Sendable {
     var updating: Bool?
     /// This Mac lets a monitor start the update.
     var canUpdate: Bool?
+    /// This Mac lets a monitor change the number of bays, from 1 to this number. Nil: it does not.
+    var maxBays: Int?
+    /// The change of the bays that is in progress, for example "Adding bay 3".
+    var operation: String?
+    /// Why the last change that a monitor asked for did not work.
+    var bayError: String?
+}
+
+/// The answer of a runner Mac to a monitor that asks for another number of bays.
+struct BayAnswer: Codable, Sendable {
+    var ok: Bool
+    var error: String?
 }
 
 /// Runner mode: a small service, announced with Bonjour. It answers each connection with one JSON document.
-/// It accepts one command: POST /update starts the update of Hangar to the newest official release.
+/// It accepts two commands: POST /update starts the update of Hangar to the newest official release, and
+/// POST /bays/<number> changes the number of bays.
 final class StatsServer: @unchecked Sendable {
     static let serviceType = "_hangar._tcp"
 
@@ -43,6 +56,8 @@ final class StatsServer: @unchecked Sendable {
     private var allowUpdate = false
     /// Called on the main thread when a monitor asks for the update.
     var onUpdate: (@MainActor @Sendable () -> Void)?
+    /// Called on the main thread when a monitor asks for another number of bays. Returns why not, or nil.
+    var onBays: (@MainActor @Sendable (Int) -> String?)?
     private var listener: NWListener?
     /// The Bonjour name of the running service. Use it from the main thread only.
     private(set) var name: String?
@@ -76,10 +91,24 @@ final class StatsServer: @unchecked Sendable {
             guard let self, err == nil else { c.cancel(); return }
             let request = String(decoding: data ?? Data(), as: UTF8.self)
             self.lock.lock(); var body = self.payload; let allow = self.allowUpdate; self.lock.unlock()
+            // The X-Hangar header keeps web pages out: a browser cannot send it without a preflight, which gets no answer.
+            let fromMonitor = request.lowercased().contains("\r\nx-hangar: 1")
             var status = "200 OK"
+            if request.hasPrefix("POST /bays/") {
+                let number = Int(request.dropFirst("POST /bays/".count).prefix { $0 != " " })
+                guard fromMonitor, let number, let onBays = self.onBays else {
+                    Self.answer(c, "403 Forbidden", Data("{\"ok\":false}".utf8))
+                    return
+                }
+                Task { @MainActor in
+                    let error = onBays(number)
+                    let body = (try? JSONEncoder().encode(BayAnswer(ok: error == nil, error: error))) ?? Data()
+                    Self.answer(c, error == nil ? "202 Accepted" : "409 Conflict", body)
+                }
+                return
+            }
             if request.hasPrefix("POST /update ") {
-                // The X-Hangar header keeps web pages out: a browser cannot send it without a preflight, which gets no answer.
-                if allow, request.lowercased().contains("\r\nx-hangar: 1"), let onUpdate = self.onUpdate {
+                if allow, fromMonitor, let onUpdate = self.onUpdate {
                     status = "202 Accepted"
                     body = Data("{\"ok\":true}".utf8)
                     Task { @MainActor in onUpdate() }
@@ -88,11 +117,15 @@ final class StatsServer: @unchecked Sendable {
                     body = Data("{\"ok\":false}".utf8)
                 }
             }
-            var out = Data("HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
-            out.append(body)
-            c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
+            Self.answer(c, status, body)
         }
         queue.asyncAfter(deadline: .now() + 5) { c.cancel() }
+    }
+
+    private static func answer(_ c: NWConnection, _ status: String, _ body: Data) {
+        var out = Data("HTTP/1.1 \(status)\r\nContent-Type: application/json\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
+        out.append(body)
+        c.send(content: out, completion: .contentProcessed { _ in c.cancel() })
     }
 }
 
@@ -152,6 +185,17 @@ final class StatsBrowser {
         let ok = raw.map { String(decoding: $0.prefix(16), as: UTF8.self).contains(" 202") } ?? false
         if ok { asked[key] = Date() }
         return ok
+    }
+
+    /// Asks the runner Mac for another number of bays. Returns why it did not start, or nil.
+    func requestBays(_ machine: String, count: Int) async -> String? {
+        guard let e = routes[machine.lowercased()] else { return "\(machine) is not on the network." }
+        guard let raw = await StatsFetch.run(e, request: "POST /bays/\(count) HTTP/1.0\r\nX-Hangar: 1\r\nContent-Length: 0\r\n\r\n"),
+              let r = raw.range(of: Data("\r\n\r\n".utf8)),
+              let a = try? JSONDecoder().decode(BayAnswer.self, from: raw[r.upperBound...]) else { return "\(machine) did not answer." }
+        // The new numbers show the progress at once.
+        if a.ok { await poll() }
+        return a.ok ? nil : (a.error ?? "\(machine) did not accept the change.")
     }
 
     private func poll() async {

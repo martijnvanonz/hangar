@@ -9,6 +9,8 @@ struct HangarConfig: Codable, Equatable {
     var shareStats: Bool = true
     /// A monitor on the local network can start a Hangar update on this Mac.
     var remoteUpdate: Bool = true
+    /// A monitor on the local network can change the number of bays on this Mac.
+    var remoteBays: Bool = true
 
     var org: String = ""
     var machineName: String = ""
@@ -38,6 +40,7 @@ struct HangarConfig: Codable, Equatable {
         mode = try c.decodeIfPresent(Mode.self, forKey: .mode) ?? d.mode
         shareStats = try c.decodeIfPresent(Bool.self, forKey: .shareStats) ?? d.shareStats
         remoteUpdate = try c.decodeIfPresent(Bool.self, forKey: .remoteUpdate) ?? d.remoteUpdate
+        remoteBays = try c.decodeIfPresent(Bool.self, forKey: .remoteBays) ?? d.remoteBays
         org = try c.decodeIfPresent(String.self, forKey: .org) ?? d.org
         machineName = try c.decodeIfPresent(String.self, forKey: .machineName) ?? d.machineName
         extraLabels = try c.decodeIfPresent([String].self, forKey: .extraLabels) ?? d.extraLabels

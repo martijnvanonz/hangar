@@ -17,6 +17,8 @@ final class AppState {
     @ObservationIgnored private let statsServer = StatsServer()
     @ObservationIgnored private let hardware = HardwareProbe.info()
     var operation: String?
+    /// Why the last change of the bays did not work. Monitors show it too.
+    var bayError: String?
     var lastError: String?
     var githubError: String?
     var power: PowerManager.Status?
@@ -97,6 +99,10 @@ final class AppState {
             let want = !isMonitor && config.setupComplete && config.shareStats && !config.machineName.isEmpty
             if want {
                 if statsServer.onUpdate == nil { statsServer.onUpdate = { [weak self] in self?.remoteUpdateAsked() } }
+                if statsServer.onBays == nil { statsServer.onBays = { [weak self] n in
+                    guard let self else { return "Hangar is not ready." }
+                    return self.remoteBaysAsked(n)
+                } }
                 if statsServer.name != config.machineName {
                     statsServer.stop()
                     statsServer.start(name: config.machineName)
@@ -116,12 +122,36 @@ final class AppState {
                   docker: config.dockerMode == .none ? "off" : (docker.running ? "running" : "stopped"),
                   containers: docker.containersRunning,
                   bays: slots.map { PeerStats.Bay(name: $0.name, cpu: $0.cpu, memMB: $0.memMB) },
-                  latest: updater.available ? updater.latest : nil, updating: updater.installing, canUpdate: config.remoteUpdate)
+                  latest: updater.available ? updater.latest : nil, updating: updater.installing,
+                  // An update restarts Hangar, so it must not stop a change of the bays halfway.
+                  canUpdate: config.remoteUpdate && operation == nil,
+                  maxBays: config.remoteBays ? remoteMaxBays : nil, operation: operation, bayError: bayError)
+    }
+
+    /// The safe maximum. A Mac that has more bays already can keep them.
+    private var remoteMaxBays: Int { max(CapacityController.maxBays(hardware), config.slots.count) }
+
+    /// A monitor asked for another number of bays. Returns why Hangar does not do it, or nil when the change starts.
+    private func remoteBaysAsked(_ n: Int) -> String? {
+        guard config.remoteBays else { return "This Mac does not let a monitor change its bays. See Settings on that Mac." }
+        guard (1...remoteMaxBays).contains(n) else { return "This Mac can have 1 to \(remoteMaxBays) bays." }
+        guard !updater.installing else { return "Hangar updates on this Mac. Try again in a minute." }
+        guard operation == nil else { return "Another change is in progress on this Mac." }
+        guard demo || token != nil else { return "This Mac has no GitHub token." }
+        guard n != slots.count else { return nil }
+        // Set here, so that a second request cannot start before the task runs.
+        operation = "Changing bays"
+        Task {
+            operation = nil
+            await setBayCount(n, byHand: true)
+        }
+        statsServer.update(statsSnapshot())
+        return nil
     }
 
     /// A monitor asked for the update. Hangar installs only the newest official release, the same as the Update button.
     private func remoteUpdateAsked() {
-        guard config.remoteUpdate, !updater.installing else { return }
+        guard config.remoteUpdate, !updater.installing, operation == nil else { return }
         if demo { print("HANGAR_REMOTE_UPDATE asked"); return }
         Task {
             await updater.check()
@@ -234,16 +264,33 @@ final class AppState {
     func startAll() async { for s in slots where !s.loaded { await startSlot(s) } }
     func stopAll() async { for s in slots where s.loaded { await stopSlot(s) } }
 
-    /// Adds bays at the end or removes them from the end.
+    /// Waits until the bay runs no job, as this Mac and as GitHub see it.
+    private func waitUntilFree(_ s: RunnerSlot) async {
+        while true {
+            await refreshLocal()
+            if s.currentJob == nil || !s.loaded { await refreshGitHub() }
+            if s.state != .busy { break }
+            s.installStep = "Hangar removes this bay after the job"
+            operation = "Waits for the job on \(s.name) to end"
+            try? await Task.sleep(for: .seconds(5))
+        }
+        s.installStep = nil
+    }
+
+    /// Adds bays at the end or removes them from the end. A bay that runs a job is removed after the job.
     func setBayCount(_ n: Int, byHand: Bool = false) async {
-        guard let token, n != slots.count, n >= 0 else { return }
+        guard operation == nil, n != slots.count, n >= 0 else { return }
+        if demo { await demoBayCount(n); return }
+        guard let token else { return }
         let before = config.slots.count
         lastError = nil
+        bayError = nil
         if n > slots.count {
             operation = "Adding bays"
             do {
                 let pkg = try await RunnerInstaller.ensurePackage(token: token) { _ in }
                 for i in (slots.count + 1)...n {
+                    operation = "Adding bay \(i)"
                     let name = config.slotName(i)
                     let slot = RunnerSlot(name: name)
                     slot.index = i
@@ -256,10 +303,13 @@ final class AppState {
                 }
             } catch {
                 lastError = error.localizedDescription
+                bayError = lastError
             }
         } else {
             operation = "Removing bays"
             for s in slots.suffix(slots.count - n).reversed() {
+                await waitUntilFree(s)
+                operation = "Removing \(s.name)"
                 s.installing = true
                 s.installStep = "Removing"
                 await RunnerInstaller.uninstall(name: s.name, config: config, token: token, githubID: s.ghID)
@@ -274,11 +324,24 @@ final class AppState {
         await refreshGitHub()
     }
 
+    /// Sample data: shows the steps and changes nothing on the Mac or on GitHub.
+    private func demoBayCount(_ n: Int) async {
+        while slots.count != n {
+            let add = n > slots.count
+            operation = add ? "Adding bay \(slots.count + 1)" : "Removing \(slots.last?.name ?? "")"
+            try? await Task.sleep(for: .seconds(4))
+            if add { config.slots.append(config.slotName(slots.count + 1)) } else { config.slots.removeLast() }
+            rebuildSlots()
+        }
+        operation = nil
+    }
+
     /// Renames all bays one at a time: waits until a bay is idle, then re-registers it under the new name.
     /// Returns an error text, or nil.
     func renameMac(to raw: String) async -> String? {
         let new = HardwareProbe.sanitize(raw)
         guard let token else { return "No GitHub token. Add one in Settings." }
+        guard operation == nil else { return "Another change is in progress. Try again when it is complete." }
         guard !new.isEmpty else { return "Use letters and numbers for the name." }
         guard new != config.machineName else { return "This is already the name." }
         let wanted = Set(slots.map { "\(new)-\($0.index)" })

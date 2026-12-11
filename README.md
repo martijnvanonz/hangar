@@ -9,7 +9,7 @@ At the first start you choose how this Mac uses Hangar:
 - **Runner** – this Mac runs jobs in bays (the steps below).
 - **Monitor** – this Mac runs nothing. It shows all self-hosted runners of the organization grouped by Mac, the job of each runner, the queue, and the jobs of the last hour. It needs only the organization and a token that can read (Repository access: All repositories, repository permission Actions: Read-only, organization permission Self-hosted runners: Read-only).
 
-The monitor reads the GitHub API every 15 seconds (repositories with a push in the last 30 days, 40 at most). When a runner Mac is on the same network, the monitor also shows its CPU, memory, disk and Docker state, and can start a Hangar update on it. To change a monitor into a runner, use Settings › Mode. To change a runner into a monitor, use Settings › Remove this Mac.
+The monitor reads the GitHub API every 15 seconds (repositories with a push in the last 30 days, 40 at most). When a runner Mac is on the same network, the monitor also shows its CPU, memory, disk and Docker state, can start a Hangar update on it, and can set its number of bays. To change a monitor into a runner, use Settings › Mode. To change a runner into a monitor, use Settings › Remove this Mac.
 
 ## What it does (runner mode)
 
@@ -31,7 +31,7 @@ The dashboard shows each bay (current job, elapsed time, recent results, CPU and
 | Shared caches | `~/.hangar/cache` (tool cache via `AGENT_TOOLSDIRECTORY`, Composer via `CI_COMPOSER_CACHE`) |
 | Config | `~/.hangar/config.json` |
 | Sleep | `pmset -c sleep 0` and `pmset -a disablesleep 1` (one admin prompt) |
-| Local stats | Bonjour service `_hangar._tcp` on a free port, while the app is open. `GET /stats` gives numbers and bay names (no token, no job names, no password). `POST /update` with the header `X-Hangar: 1` starts the update to the newest release. Two switches in Settings turn these off. |
+| Local stats | Bonjour service `_hangar._tcp` on a free port, while the app is open. `GET /stats` gives numbers and bay names (no token, no job names, no password). `POST /update` with the header `X-Hangar: 1` starts the update to the newest release. `POST /bays/<number>` with the same header sets the number of bays, from 1 to the safe maximum; a bay that runs a job is removed after the job. Three switches in Settings turn these off. |
 
 Jobs run as the logged-in user, one job at a time per bay. Use it only for private repositories you trust, preferably on a Mac that is only for runners.
 

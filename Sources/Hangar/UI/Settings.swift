@@ -98,7 +98,7 @@ struct SettingsView: View {
                                     .buttonStyle(AmberButtonStyle())
                                     .disabled(bays == app.slots.count || app.operation != nil)
                             }
-                            Text("Hangar adds or removes bays at the end of the list. A bay that runs a job is removed after GitHub releases it.")
+                            Text("Hangar adds or removes bays at the end of the list. A bay that runs a job is removed after the job ends.")
                                 .font(HG.ui(11.5)).foregroundStyle(HG.faint)
                         }
                     }
@@ -218,12 +218,17 @@ struct SettingsView: View {
                                 .font(HG.ui(11.5)).foregroundStyle(HG.faint).fixedSize(horizontal: false, vertical: true)
                             Toggle("Share stats on the local network", isOn: Binding(get: { app.config.shareStats }, set: { app.config.shareStats = $0; app.config.save() }))
                                 .toggleStyle(.switch).tint(HG.amber).font(HG.ui(12.5)).foregroundStyle(HG.text)
-                            Text("A Hangar monitor on the same network can then show CPU, memory and disk of this Mac. Hangar shares only these numbers and the bay names, without a password. Hangar must be open.")
+                            Text("A Hangar monitor on the same network can then show CPU, memory and disk of this Mac. Hangar shares only these numbers, the bay names and the progress of a change of the bays, without a password. Hangar must be open.")
                                 .font(HG.ui(11.5)).foregroundStyle(HG.faint).fixedSize(horizontal: false, vertical: true)
                             Toggle("Let a monitor update Hangar on this Mac", isOn: Binding(get: { app.config.remoteUpdate }, set: { app.config.remoteUpdate = $0; app.config.save() }))
                                 .toggleStyle(.switch).tint(HG.amber).font(HG.ui(12.5)).foregroundStyle(HG.text)
                                 .disabled(!app.config.shareStats)
-                            Text("A monitor on the same network can start the update to the newest Hangar release. It can start nothing else. The bays keep running.")
+                            Text("A monitor on the same network can start the update to the newest Hangar release. The bays keep running.")
+                                .font(HG.ui(11.5)).foregroundStyle(HG.faint).fixedSize(horizontal: false, vertical: true)
+                            Toggle("Let a monitor change the number of bays", isOn: Binding(get: { app.config.remoteBays }, set: { app.config.remoteBays = $0; app.config.save() }))
+                                .toggleStyle(.switch).tint(HG.amber).font(HG.ui(12.5)).foregroundStyle(HG.text)
+                                .disabled(!app.config.shareStats)
+                            Text("A monitor on the same network can set 1 bay up to the safe maximum of this Mac, without a password. A bay that runs a job is removed after the job ends.")
                                 .font(HG.ui(11.5)).foregroundStyle(HG.faint).fixedSize(horizontal: false, vertical: true)
                             Toggle("Share the tool cache between bays", isOn: Binding(get: { app.config.sharedToolCache }, set: { app.config.sharedToolCache = $0; app.config.save(); Task { await app.reapplyEnvironment() } }))
                                 .toggleStyle(.switch).tint(HG.amber).font(HG.ui(12.5)).foregroundStyle(HG.text)
